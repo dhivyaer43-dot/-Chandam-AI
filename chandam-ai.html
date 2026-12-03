@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chandam AI</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Tamil:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --navy:#1a1f5e; --ink:#312e81; --purple:#7c3aed; --purple2:#4f46e5; --orange:#f97316;
+  --bg:#f0eeff; --card:#ffffff; --text:#1f2430; --muted:#6b7280; --border:#eceafc;
+  color-scheme: light;
+  padding-top: env(safe-area-inset-top,0px); padding-bottom: env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#131427; --card:#1c1e3a; --text:#eef0ff; --muted:#9ca3c4; --border:#2c2e55; } }
+:root[data-theme="dark"]{ --bg:#131427; --card:#1c1e3a; --text:#eef0ff; --muted:#9ca3c4; --border:#2c2e55; }
+*{box-sizing:border-box;}
+html,body{height:100%;}
+body{margin:0;font-family:'Poppins',sans-serif;background:var(--bg);color:var(--text);overflow-x:hidden;}
+.tamil{font-family:'Noto Sans Tamil','Poppins',sans-serif;}
+#app{max-width:480px;margin:0 auto;min-height:100%;position:relative;padding-bottom:76px;}
+.screen{animation:fade .25s ease;}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 14px rgba(30,20,80,.06);border:1px solid var(--border);}
+.px5{padding-left:20px;padding-right:20px;}
+.btn-grad{background:linear-gradient(90deg,#7c3aed,#4f46e5);color:#fff;border:none;border-radius:16px;font-weight:700;font-size:15px;cursor:pointer;width:100%;}
+.btn-grad:disabled{opacity:.55;cursor:not-allowed;}
+.pbar{height:8px;background:var(--border);border-radius:99px;overflow:hidden;}
+.pbar>div{height:100%;background:linear-gradient(90deg,#7c3aed,#f97316);border-radius:99px;}
+.bottom-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:var(--card);border-top:1px solid var(--border);display:flex;padding-bottom:env(safe-area-inset-bottom,0px);z-index:20;}
+.navbtn{flex:1;background:none;border:none;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 0 12px;font-size:11px;font-weight:600;color:var(--muted);cursor:pointer;font-family:inherit;}
+.navbtn.active{color:#7c3aed;}
+.navicon{font-size:18px;}
+textarea,input{font-family:inherit;background:transparent;color:var(--text);}
+.ring{position:fixed;border:1px solid rgba(255,255,255,.12);border-radius:50%;}
+.splash{background:radial-gradient(ellipse at 50% 20%,#3b1e78,#0e0a24 70%);min-height:100vh;position:relative;overflow:hidden;color:#fff;}
+.tag{font-size:11px;padding:2px 9px;border-radius:99px;font-weight:600;}
+.tag.ok{background:#dcfce7;color:#15803d;} .tag.warn{background:#fef3c7;color:#b45309;} .tag.err{background:#fee2e2;color:#b91c1c;}
+[data-theme="dark"] .tag.ok, @media (prefers-color-scheme:dark){.tag.ok{background:#0f3325;color:#4ade80;}.tag.warn{background:#3a2a0a;color:#fbbf24;}.tag.err{background:#3a1414;color:#f87171;}}
+.iconwrap{flex-shrink:0;}
+::-webkit-scrollbar{display:none;}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function(){
+"use strict";
+
+/* ---------- Tamil prosody heuristic ---------- */
+function splitAksharas(s){
+  var re = /[\u0B85-\u0B94]|[\u0B95-\u0BB9](?:[\u0BBE-\u0BCC]|\u0BD7)?\u0BCD?/g;
+  return s.match(re) || [];
+}
+function isLongVowelUnit(a){
+  return /[\u0BBE\u0BC0\u0BC2\u0BC7\u0BC8\u0BCA\u0BCB\u0BCC\u0BD7]/.test(a) ||
+         /^[\u0B86\u0B88\u0B8A\u0B8F\u0B90\u0B93\u0B94]$/.test(a);
+}
+function isDeadConsonant(a){ return a.length>1 && /\u0BCD$/.test(a); }
+
+function classifyLine(line){
+  var clean = line.replace(/[^\u0B80-\u0BFF]/g,'');
+  var aks = splitAksharas(clean);
+  var units = []; var i=0;
+  while(i<aks.length){
+    var a = aks[i];
+    if(isDeadConsonant(a)){
+      if(units.length) units[units.length-1].type='ner', units[units.length-1].ak.push(a);
+      else units.push({type:'ner', ak:[a]});
+      i++; continue;
+    }
+    if(isLongVowelUnit(a)){ units.push({type:'ner', ak:[a]}); i++; continue; }
+    var next = aks[i+1];
+    if(next && !isLongVowelUnit(next) && !isDeadConsonant(next)){
+      units.push({type:'nirai', ak:[a,next]}); i+=2;
+    } else { units.push({type:'ner', ak:[a]}); i++; }
+  }
+  return units;
+}
+
+function analyzePoemLocal(text){
+  var lines = text.split('\n').map(function(l){return l.trim();}).filter(Boolean);
+  if(!lines.length) return null;
+  var lineData = lines.map(function(l){
+    var units = classifyLine(l);
+    var pattern = units.map(function(u){return u.type==='ner'?'நேர்':'நிரை';}).join('-');
+    return {text:l, units:units, pattern:pattern, count:units.length};
+  });
+  var counts = lineData.map(function(l){return l.count;});
+  var mode = counts.sort(function(a,b){
+    return counts.filter(function(v){return v===a;}).length - counts.filter(function(v){return v===b;}).length;
+  }).pop();
+  var consistent = counts.every(function(c){return c===counts[0];}) && counts.length>1;
+  var nerTotal = lineData.reduce(function(s,l){return s+l.units.filter(function(u){return u.type==='ner';}).length;},0);
+  var nirTotal = lineData.reduce(function(s,l){return s+l.units.filter(function(u){return u.type==='nirai';}).length;},0);
+
+  var score = 55;
+  if(consistent) score += 28; else if(lines.length>1) score -= 12;
+  if(lines.length>=2) score += 8;
+  if(nerTotal+nirTotal >= lines.length*2) score += 6;
+  score = Math.max(8, Math.min(97, Math.round(score)));
+
+  var verdict, verdictColor;
+  if(score>=80){verdict='சிறப்பான யாப்பு கட்டமைப்பு'; verdictColor='green';}
+  else if(score>=50){verdict='நல்லது, சில திருத்தங்கள் தேவை'; verdictColor='yellow';}
+  else {verdict='கட்டமைப்பில் முரண்பாடுகள்'; verdictColor='red';}
+
+  var tags = [
+    {label: lines.length+' அடிகள்', status:'ok'},
+    {label: consistent ? 'சீரான தளை' : 'தளை முரண்', status: consistent?'ok':'warn'},
+    {label: 'நேர்:'+nerTotal+' நிரை:'+nirTotal, status:'ok'}
+  ];
+
+  var summary = consistent
+    ? 'ஒவ்வொரு அடியிலும் அசை எண்ணிக்கை ஒரே சீராக உள்ளது — இது பாரம்பரிய யாப்பு மரபுக்கு நெருக்கமானது.'
+    : 'அடிகளுக்கிடையே அசை எண்ணிக்கை மாறுபடுகிறது. சீரான தளை அமைய ஒவ்வொரு அடியிலும் ஒரே எண்ணிக்கையிலான அசைகள் இருக்குமாறு பார்க்கவும்.';
+
+  var outLines = lineData.map(function(l){
+    var ok = l.count === mode;
+    return {text:l.text, status: ok?'correct':'warn', note: ok?null:('அசை எண்ணிக்கை: '+l.count+' ('+l.pattern+')')};
+  });
+
+  return {score:score, verdict:verdict, verdictColor:verdictColor, tags:tags, summary:summary, lines:outLines};
+}
+
+/* ---------- practice words ---------- */
+var PRACTICE_WORDS = ['கல்','மா','அறி','நான்','மலர்','கடல்'];
+
+/* ---------- state ---------- */
+var state = {
+  screen:'splash', poem:'', result:null,
+  qIndex:0, qWord:null, qCorrect:null, selected:null, score:60, total:5,
+  geminiKey:''
+};
+try{ state.geminiKey = localStorage.getItem('chandam_gemini_key') || ''; }catch(e){}
+
+function saveGeminiKey(val){
+  state.geminiKey = val;
+  try{ localStorage.setItem('chandam_gemini_key', val); }catch(e){}
+}
+
+/* ---------- Gemini call ---------- */
+async function callGemini(poemText, apiKey){
+  var schema = 'JSON அமைப்பு: {"score": 0-100 எண், "verdict": "தமிழில் ஒரு வரி தீர்ப்பு", '+
+    '"verdictColor": "green" அல்லது "yellow" அல்லது "red", '+
+    '"tags": [{"label":"குறுகிய குறிச்சொல்","status":"ok/warn/error"}, ...2-3 குறிச்சொற்கள்], '+
+    '"summary": "தமிழில் 1-2 வாக்கியச் சுருக்கம்", '+
+    '"lines": [{"text":"அசல் வரி","status":"correct/warn/error","note": "தமிழில் குறிப்பு அல்லது null"}]}';
+  var prompt = 'நீங்கள் தமிழ் யாப்பிலக்கண (Tamil prosody) நிபுணர். கீழே கொடுக்கப்பட்ட செய்யுளை அசை (நேர்/நிரை), சீர், தளை ஆகியவற்றின் அடிப்படையில் பகுப்பாய்வு செய்யவும். '+
+    schema + ' இந்த JSON ஐ மட்டும் திருப்பி அனுப்பவும், வேறு எதுவும் இல்லை.\n\nசெய்யுள்:\n' + poemText;
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey);
+  var res = await fetch(url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      contents:[{parts:[{text:prompt}]}],
+      generationConfig:{ responseMimeType:'application/json' }
+    })
+  });
+  if(!res.ok){
+    var errBody = await res.text().catch(function(){return '';});
+    throw new Error('HTTP '+res.status+(errBody?(' – '+errBody.slice(0,180)):''));
+  }
+  var data = await res.json();
+  var text = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
+             data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+  if(!text) throw new Error('Gemini பதிலில் உள்ளடக்கம் இல்லை');
+  var parsed = JSON.parse(text);
+  if(typeof parsed.score !== 'number' || !parsed.verdict || !Array.isArray(parsed.lines)) throw new Error('எதிர்பாராத பதில் அமைப்பு');
+  return parsed;
+}
+
+function nav(s){ state.screen=s; render(); window.scrollTo(0,0); }
+function el(html){ var d=document.createElement('div'); d.innerHTML=html.trim(); return d.firstChild; }
+function esc(s){ return (s||'').replace(/[&<>]/g, function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];}); }
+
+/* ---------- icons ---------- */
+function iconCheck(color){ color=color||'#22c55e'; return '<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="'+color+'"/><path d="M5 8l2 2 4-4" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>'; }
+function iconWarn(){ return '<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#f59e0b"/><path d="M8 5v4M8 10.5v.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>'; }
+function iconX(size){ size=size||16; return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#ef4444"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>'; }
+function backBtn(target){ return '<button onclick="nav(\''+target+'\')" style="background:none;border:none;cursor:pointer;color:var(--navy);display:flex;align-items:center;"><svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M13 4l-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'; }
+
+function bottomNav(active){
+  var tabs=[['home','🏠','Home'],['learn','📖','Learn'],['practice','✏️','Practice'],['profile','👤','Profile']];
+  var homeGroup = ['home','analyze','result'].indexOf(active)>-1;
+  return '<nav class="bottom-nav">'+tabs.map(function(t){
+    var on = active===t[0] || (t[0]==='home' && homeGroup);
+    return '<button class="navbtn'+(on?' active':'')+'" onclick="nav(\''+t[0]+'\')"><span class="navicon">'+t[1]+'</span>'+t[2]+'</button>';
+  }).join('')+'</nav>';
+}
+
+/* ---------- screens ---------- */
+function screenSplash(){
+  return '<div class="splash" style="display:flex;flex-direction:column;align-items:center;justify-content:center;">'+
+    '<div class="ring" style="width:340px;height:340px;top:50%;left:50%;transform:translate(-50%,-50%);"></div>'+
+    '<div class="ring" style="width:260px;height:260px;top:50%;left:50%;transform:translate(-50%,-50%);"></div>'+
+    '<div style="position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:22px;">'+
+      '<div style="width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,#9333ea 0%,#4f46e5 60%,#1e1b4b 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 0 60px rgba(147,51,234,.6);position:relative;">'+
+        '<span style="font-size:50px;">📚</span>'+
+        '<span style="position:absolute;top:-8px;right:-10px;color:#fde68a;font-size:22px;">✦</span>'+
+      '</div>'+
+      '<div style="text-align:center;">'+
+        '<h1 style="font-size:38px;font-weight:800;margin:0;letter-spacing:.02em;text-shadow:0 2px 20px rgba(255,120,0,.5);">Chandam AI</h1>'+
+        '<p class="tamil" style="color:#fbd8b0;margin-top:8px;font-weight:600;">கொல்லி சந்தம் • செய்யுளில் சிறப்பு</p>'+
+      '</div>'+
+      '<button class="tamil" onclick="nav(\'home\')" style="padding:14px 40px;border:none;border-radius:99px;color:#fff;font-weight:700;font-size:16px;background:linear-gradient(90deg,#7c3aed,#f97316);box-shadow:0 4px 24px rgba(249,115,22,.4);cursor:pointer;">தொடங்குக →</button>'+
+    '</div>'+
+  '</div>';
+}
+
+function screenHome(){
+  return '<div class="screen">'+
+    '<div class="px5" style="padding-top:40px;padding-bottom:16px;background:linear-gradient(135deg,#1a1f5e,#312e81);border-radius:0 0 28px 28px;">'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">'+
+        '<div><p style="color:#c4b5fd;font-size:13px;margin:0;">வணக்கம் 👋</p><p class="tamil" style="color:#fff;font-weight:700;font-size:17px;margin:2px 0 0;">இன்று Yaappu கற்போமா?</p></div>'+
+        '<div style="width:40px;height:40px;border-radius:50%;background:#fb923c;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;">A</div>'+
+      '</div>'+
+      '<div class="card" style="padding:16px;display:flex;align-items:center;gap:14px;cursor:pointer;border:none;background:linear-gradient(135deg,#4f46e5,#7c3aed);" onclick="nav(\'analyze\')">'+
+        '<div style="flex:1;"><p style="color:#fff;font-weight:700;margin:0;">Analyze Your Poem</p><p style="color:#ddd6fe;font-size:12px;margin:4px 0 0;">Paste your Tamil poem and check the Yaappu structure with AI</p></div>'+
+        '<span style="font-size:28px;">🤖</span>'+
+      '</div>'+
+    '</div>'+
+    '<div class="px5" style="padding-top:18px;">'+
+      '<div class="card" style="padding:16px;">'+
+        '<p style="font-size:12px;font-weight:700;color:var(--muted);margin:0 0 8px;">Quick Analyze</p>'+
+        '<textarea id="qhome" class="tamil" rows="3" maxlength="500" placeholder="உங்கள் கவிதையை இங்கே உள்ளிடுங்கள்..." style="width:100%;border:1px solid var(--border);border-radius:12px;padding:10px;font-size:14px;resize:none;" oninput="document.getElementById(\'qcount\').textContent=this.value.length"></textarea>'+
+        '<div style="text-align:right;font-size:11px;color:var(--muted);margin-top:4px;"><span id="qcount">0</span>/500</div>'+
+        '<button class="btn-grad" style="padding:13px;margin-top:10px;" onclick="state.poem=document.getElementById(\'qhome\').value; nav(\'analyze\')">✦ Analyze Poem</button>'+
+      '</div>'+
+      '<p style="font-weight:700;margin:20px 0 10px;">Quick Actions</p>'+
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">'+
+        '<div class="card" style="padding:16px;cursor:pointer;" onclick="nav(\'learn\')"><div style="width:38px;height:38px;border-radius:12px;background:#e0e7ff;display:flex;align-items:center;justify-content:center;font-size:19px;margin-bottom:8px;">📖</div><p style="font-weight:700;font-size:14px;margin:0;">Learn</p><p style="font-size:12px;color:var(--muted);margin:2px 0 0;">Rules of Yaappu</p></div>'+
+        '<div class="card" style="padding:16px;cursor:pointer;" onclick="nav(\'practice\')"><div style="width:38px;height:38px;border-radius:12px;background:#dcfce7;display:flex;align-items:center;justify-content:center;font-size:19px;margin-bottom:8px;">🎯</div><p style="font-weight:700;font-size:14px;margin:0;">Practice</p><p style="font-size:12px;color:var(--muted);margin:2px 0 0;">Test your knowledge</p></div>'+
+      '</div>'+
+      '<div class="card" style="padding:16px;margin-top:16px;">'+
+        '<p style="font-weight:700;margin:0 0 12px;">Your Progress</p>'+
+        '<div style="display:flex;align-items:center;gap:12px;">'+
+          '<div style="width:38px;height:38px;border-radius:50%;background:#ede9fe;display:flex;align-items:center;justify-content:center;">🏆</div>'+
+          '<div style="flex:1;"><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;"><span>Yaappu Explorer</span><span style="color:#eab308;">★ 72%</span></div><div class="pbar" style="margin-top:6px;"><div style="width:72%;"></div></div></div>'+
+        '</div>'+
+      '</div>'+
+    '</div>'+
+  '</div>';
+}
+
+var EXAMPLE_POEM = "அறிவுடையார் ஆற்றல்\nஅறிவார் அறியாரை";
+
+function screenAnalyze(){
+  var loading = state._loading;
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<div style="display:flex;align-items:center;gap:12px;margin-bottom:22px;">'+backBtn('home')+'<h1 style="font-size:19px;font-weight:700;margin:0;">Analyze Your Poem</h1></div>'+
+    '<div class="card" style="padding:16px;">'+
+      '<textarea id="poemBox" class="tamil" rows="6" placeholder="உங்கள் செய்யுளை இங்கே உள்ளிடுங்கள்..." style="width:100%;border:none;font-size:14px;resize:none;outline:none;" oninput="state.poem=this.value; document.getElementById(\'pcount\').textContent=this.value.length">'+esc(state.poem)+'</textarea>'+
+      '<div style="text-align:right;font-size:11px;color:var(--muted);"><span id="pcount">'+state.poem.length+'</span>/500</div>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-top:14px;border:1px solid #fde68a;background:#fffbeb;cursor:pointer;" onclick="state.poem='+"'"+EXAMPLE_POEM.replace(/\n/g,'\\n')+"'"+'; nav(\'analyze\')">'+
+      '<p style="font-size:12px;font-weight:700;color:#b45309;margin:0 0 6px;">⭐ Example Poem (tap to use)</p>'+
+      '<p class="tamil" style="font-size:14px;margin:0;white-space:pre-line;">'+esc(EXAMPLE_POEM)+'</p>'+
+    '</div>'+
+    '<div class="card" style="padding:14px;margin-top:14px;">'+
+      '<p style="font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px;">🔑 Gemini API Key <span style="font-weight:400;">(optional — enables real AI analysis)</span></p>'+
+      '<input id="geminiKeyInput" type="password" value="'+esc(state.geminiKey)+'" placeholder="AIza..." style="width:100%;border:1px solid var(--border);border-radius:10px;padding:9px 10px;font-size:13px;" oninput="saveGeminiKey(this.value)">'+
+      '<p style="font-size:11px;color:var(--muted);margin:6px 0 0;">Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#7c3aed;">aistudio.google.com/apikey</a>. Stored only in this browser. Without a key, a local rule-based analysis is used instead.</p>'+
+    '</div>'+
+    '<div style="text-align:center;margin:20px 0;font-size:44px;opacity:.2;">🪷</div>'+
+    (state._error ? '<div style="padding:12px;background:#fef3c7;color:#92400e;border-radius:12px;margin-bottom:12px;font-size:13px;">'+esc(state._error)+'</div>' : '')+
+    '<button class="btn-grad" style="padding:15px;font-size:15px;"'+((loading||!state.poem.trim())?' disabled':'')+' onclick="doAnalyze()">'+(loading?(state.geminiKey?'Gemini Analyzing…':'AI Analyzing…'):'✦ Analyze Poem')+'</button>'+
+  '</div></div>';
+}
+
+async function doAnalyze(){
+  if(!state.poem.trim()) return;
+  state._loading=true; state._error=null; render();
+  var r;
+  if(state.geminiKey && state.geminiKey.trim()){
+    try{
+      r = await callGemini(state.poem, state.geminiKey.trim());
+      r._source = 'gemini';
+    }catch(e){
+      r = analyzePoemLocal(state.poem);
+      r._source = 'local';
+      state._error = 'Gemini அழைப்பு தோல்வியடைந்தது: '+e.message+'. உள்ளமை பகுப்பாய்வு காட்டப்படுகிறது.';
+    }
+  } else {
+    r = analyzePoemLocal(state.poem);
+    r._source = 'local';
+  }
+  state.result = r; state._loading = false;
+  nav('result');
+}
+
+function screenResult(){
+  var r = state.result;
+  if(!r) return '<div class="screen" style="display:flex;align-items:center;justify-content:center;height:70vh;color:var(--muted);">No result yet.</div>';
+  var color = r.verdictColor==='green'?'#22c55e':r.verdictColor==='yellow'?'#f59e0b':'#ef4444';
+  var conic = 'conic-gradient('+color+' 0% '+r.score+'%, var(--border) '+r.score+'% 100%)';
+  var vicon = r.verdictColor==='green'?iconCheck(color):r.verdictColor==='yellow'?iconWarn():iconX();
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">'+backBtn('analyze')+'<h1 style="font-size:19px;font-weight:700;margin:0;">Yaappu Analysis</h1></div>'+
+    '<p style="font-size:11px;color:var(--muted);margin:0 0 14px;">'+(r._source==='gemini'?'✨ Gemini AI-analyzed':'⚙️ Local rule-based analysis')+'</p>'+
+    '<div class="card" style="padding:18px;display:flex;align-items:center;gap:20px;margin-bottom:14px;">'+
+      '<div style="position:relative;width:86px;height:86px;flex-shrink:0;">'+
+        '<div style="width:86px;height:86px;border-radius:50%;background:'+conic+';display:flex;align-items:center;justify-content:center;">'+
+          '<div style="width:60px;height:60px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;">'+r.score+'%</div>'+
+        '</div>'+
+      '</div>'+
+      '<div><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><span class="tamil" style="font-weight:700;font-size:16px;color:'+color+';">'+r.verdict+'</span>'+vicon+'</div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;">'+r.tags.map(function(t){return '<span class="tag '+(t.status==='ok'?'ok':t.status==='warn'?'warn':'err')+'">'+t.label+'</span>';}).join('')+'</div></div>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:14px;background:#f5f3ff;border-color:#ddd6fe;">'+
+      '<p class="tamil" style="font-size:14px;color:#5b21b6;line-height:1.6;margin:0;">'+r.summary+'</p>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:16px;">'+
+      '<p style="font-weight:700;margin:0 0 10px;">Line by Line Analysis</p>'+
+      r.lines.map(function(l,i){
+        var icon = l.status==='correct'?iconCheck():iconWarn();
+        return '<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">'+
+          '<span style="font-size:12px;color:var(--muted);font-weight:600;">'+(i+1)+'.</span>'+
+          '<div style="flex:1;"><p class="tamil" style="font-size:14px;margin:0;">'+esc(l.text)+'</p>'+
+          (l.note?'<p style="font-size:12px;color:#b45309;margin:3px 0 0;">⚠ '+esc(l.note)+'</p>':'<p style="font-size:12px;color:#16a34a;margin:3px 0 0;">✓ சீரான அசை</p>')+
+          '</div><div class="iconwrap">'+icon+'</div></div>';
+      }).join('')+
+    '</div>'+
+    '<button onclick="nav(\'analyze\')" style="width:100%;padding:13px;border-radius:16px;border:2px solid #c4b5fd;background:none;color:#7c3aed;font-weight:700;cursor:pointer;">🔄 Analyze Another Poem</button>'+
+  '</div></div>';
+}
+
+function screenLearn(){
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<div style="display:flex;align-items:center;gap:12px;margin-bottom:22px;">'+backBtn('home')+'<h1 style="font-size:19px;font-weight:700;margin:0;">Learn Ner Asai</h1></div>'+
+    '<div class="card" style="overflow:hidden;margin-bottom:14px;">'+
+      '<div style="display:flex;align-items:center;gap:14px;padding:16px;background:linear-gradient(135deg,#1a1f5e,#4f46e5);">'+
+        '<div><p class="tamil" style="color:#fff;font-weight:800;font-size:24px;margin:0;">நேர் அசை</p><p style="color:#c4b5fd;font-size:13px;margin:2px 0 0;">(Ner Asai)</p></div>'+
+        '<div style="margin-left:auto;font-size:34px;">🪷</div>'+
+      '</div>'+
+      '<div style="padding:16px;"><p style="font-weight:700;font-size:14px;margin:0 0 8px;">What is Ner Asai?</p>'+
+      '<p class="tamil" style="font-size:14px;color:var(--muted);line-height:1.7;margin:0;">நேர் அசை என்பது ஒரு குறில் அல்லது ஒரு நெடில் எழுத்தால் உருவாகும் சிறிய ஓசை. இது செய்யுளின் அடிப்படை அலகு ஆகும்.</p></div>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:14px;">'+
+      '<p style="font-weight:700;margin:0 0 12px;">🔮 Pattern</p>'+
+      '<div style="display:flex;gap:12px;">'+
+        '<div style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#fff7ed;border-radius:12px;padding:12px;"><div style="width:16px;height:16px;border-radius:50%;background:#fdba74;"></div><span style="font-size:12px;">Kuril (short)</span></div>'+
+        '<div style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#fdf2f8;border-radius:12px;padding:12px;"><div style="width:24px;height:16px;border-radius:50%;background:#f472b6;"></div><span style="font-size:12px;">Nedil (long)</span></div>'+
+      '</div>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:14px;">'+
+      '<p style="font-weight:700;margin:0 0 12px;">📝 Example</p>'+
+      '<div style="display:flex;gap:12px;">'+['கல்','மா','நான்'].map(function(w){return '<div style="flex:1;text-align:center;background:#f5f3ff;border-radius:12px;padding:12px 0;"><span class="tamil" style="font-weight:800;color:#6d28d9;font-size:20px;">'+w+'</span></div>';}).join('')+'</div>'+
+    '</div>'+
+    '<button class="btn-grad" style="padding:14px;" onclick="nav(\'practice\')">🎯 Try in Practice</button>'+
+  '</div></div>';
+}
+
+function newQuestion(){
+  state.qWord = PRACTICE_WORDS[state.qIndex % PRACTICE_WORDS.length];
+  var units = classifyLine(state.qWord);
+  state.qCorrect = units.length===1 ? units[0].type : (units.filter(function(u){return u.type==='nirai';}).length ? 'nirai' : 'ner');
+  state.selected = null;
+}
+
+function screenPractice(){
+  if(state.qWord===null) newQuestion();
+  var pct = Math.round(((state.qIndex%5)+1)/5*100);
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'+backBtn('home')+
+    '<span style="font-size:13px;font-weight:700;color:var(--muted);">Question '+String((state.qIndex%5)+1).padStart(2,'0')+' / 05</span>'+
+    '<div style="display:flex;align-items:center;gap:4px;background:#fffbeb;padding:4px 10px;border-radius:99px;"><span>⭐</span><span style="font-weight:700;font-size:13px;">'+state.score+'</span></div></div>'+
+    '<div class="pbar" style="margin:12px 0 22px;"><div style="width:'+pct+'%;"></div></div>'+
+    '<p class="tamil" style="font-weight:700;margin:0 0 14px;">இந்த அசை எது?</p>'+
+    '<div class="card" style="display:flex;align-items:center;justify-content:center;min-height:110px;margin-bottom:22px;"><span class="tamil" style="font-weight:800;font-size:44px;">'+state.qWord+'</span></div>'+
+    '<div style="display:flex;flex-direction:column;gap:10px;margin-bottom:22px;">'+
+      ['ner','nirai'].map(function(opt,i){
+        var on = state.selected===opt;
+        var label = opt==='ner'?'Ner':'Nirai';
+        return '<button onclick="state.selected=\''+opt+'\'; render();" style="display:flex;align-items:center;gap:14px;padding:14px;border-radius:16px;border:2px solid '+(on?'#7c3aed':'var(--border)')+';background:'+(on?'#f5f3ff':'var(--card)')+';cursor:pointer;text-align:left;font-family:inherit;color:var(--text);">'+
+          '<span style="width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:'+(on?'#7c3aed':'var(--border)')+';color:'+(on?'#fff':'var(--muted)')+';">'+String.fromCharCode(65+i)+'</span>'+
+          '<span style="font-weight:600;">'+label+'</span></button>';
+      }).join('')+
+    '</div>'+
+    '<button class="btn-grad" style="padding:15px;"'+(!state.selected?' disabled':'')+' onclick="checkAnswer()">✦ Check Answer</button>'+
+    '<div style="display:flex;gap:8px;margin-top:14px;padding:12px;background:#fffbeb;border-radius:12px;"><span>💡</span><div><p style="font-size:12px;font-weight:700;color:#b45309;margin:0;">Think carefully!</p><p style="font-size:12px;color:#b45309;margin:0;">Look at the sound structure.</p></div></div>'+
+  '</div></div>';
+}
+
+function checkAnswer(){
+  if(!state.selected) return;
+  state._wasCorrect = state.selected === state.qCorrect;
+  if(state._wasCorrect) state.score += 10;
+  nav('explanation');
+}
+
+function screenExplanation(){
+  var correct = state.qCorrect==='ner'?'Ner':'Nirai';
+  var mine = state.selected==='ner'?'Ner':'Nirai';
+  var ok = state._wasCorrect;
+  var units = classifyLine(state.qWord);
+  var breakdown = units.map(function(u){return (u.type==='ner'?'நேர்':'நிரை')+'('+u.ak.join('')+')';}).join(' + ');
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<div style="display:flex;align-items:center;gap:12px;margin-bottom:22px;">'+backBtn('practice')+'<h1 style="font-size:19px;font-weight:700;margin:0;">Explanation</h1></div>'+
+    '<div style="display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;margin-bottom:18px;background:'+(ok?'#dcfce7':'#fee2e2')+';">'+
+      (ok?iconCheck('#22c55e'):iconX(20))+
+      '<div><p style="font-weight:700;margin:0;color:'+(ok?'#15803d':'#b91c1c')+';">'+(ok?'Correct!':'Incorrect!')+'</p><p style="font-size:13px;margin:0;color:'+(ok?'#15803d':'#b91c1c')+';">The correct answer is '+correct+'.</p></div>'+
+    '</div>'+
+    '<div class="card" style="padding:14px;display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span style="width:110px;font-size:13px;color:var(--muted);font-weight:600;">Your Answer</span><div style="flex:1;text-align:center;padding:8px;border-radius:10px;background:'+(ok?'#dcfce7':'#fee2e2')+';font-weight:700;color:'+(ok?'#15803d':'#b91c1c')+';">'+mine+'</div>'+(ok?iconCheck():iconX())+'</div>'+
+    '<div class="card" style="padding:14px;display:flex;align-items:center;gap:10px;margin-bottom:18px;"><span style="width:110px;font-size:13px;color:var(--muted);font-weight:600;">Correct Answer</span><div style="flex:1;text-align:center;padding:8px;border-radius:10px;background:#dcfce7;font-weight:700;color:#15803d;">'+correct+'</div>'+iconCheck()+'</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:18px;"><p style="font-weight:700;color:#b45309;margin:0 0 8px;">⭐ Why?</p><p class="tamil" style="font-size:14px;color:var(--muted);line-height:1.7;margin:0;">"'+state.qWord+'" இன் அசைப் பிரிவு: '+breakdown+'. எனவே இது '+correct+' ஆகும்.</p></div>'+
+    '<button class="btn-grad" style="padding:13px;margin-bottom:10px;" onclick="nav(\'learn\')">📖 Learn This Rule</button>'+
+    '<button style="width:100%;padding:13px;border-radius:16px;border:2px solid var(--border);background:none;color:var(--text);font-weight:700;cursor:pointer;" onclick="state.qIndex++; state.qWord=null; nav(\'practice\')">Try Again</button>'+
+  '</div></div>';
+}
+
+function screenProfile(){
+  return '<div class="screen"><div class="px5" style="padding-top:40px;">'+
+    '<h1 style="font-size:19px;font-weight:700;margin:0 0 22px;">Your Progress</h1>'+
+    '<div class="card" style="padding:16px;display:flex;align-items:center;gap:14px;margin-bottom:14px;">'+
+      '<div style="width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,#a855f7,#fb923c);display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0;">👩</div>'+
+      '<div style="flex:1;"><span class="tag ok" style="background:#fef9c3;color:#a16207;">⭐ Level 4</span><p style="font-weight:700;margin:4px 0 0;">Yaappu Explorer</p><p style="font-size:12px;color:var(--muted);margin:0;">Keep going! You are doing great!</p><div class="pbar" style="margin-top:8px;"><div style="width:80%;"></div></div></div>'+
+    '</div>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px;">'+
+      [['12','Asai','🔤'],['9','Seer','📏'],['7','Venba','📜']].map(function(s){return '<div class="card" style="padding:14px;text-align:center;"><div style="font-size:20px;margin-bottom:4px;">'+s[2]+'</div><p style="font-weight:800;font-size:20px;margin:0;">'+s[0]+'</p><p style="font-size:11px;color:var(--muted);margin:0;">'+s[1]+'</p></div>';}).join('')+
+    '</div>'+
+    '<div class="card" style="padding:16px;margin-bottom:14px;">'+
+      '<p style="font-weight:700;margin:0 0 12px;">⭐ Achievements</p>'+
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">'+
+        [['🔥','5 Day Streak'],['🎯','20 Questions'],['📚','Rule Master']].map(function(a){return '<div style="background:#f5f3ff;border-radius:12px;padding:10px;text-align:center;"><div style="font-size:20px;">'+a[0]+'</div><p style="font-size:11px;color:var(--muted);margin:4px 0 0;line-height:1.2;">'+a[1]+'</p></div>';}).join('')+
+      '</div>'+
+    '</div>'+
+    '<div class="card" style="padding:16px;background:linear-gradient(135deg,#1a1f5e,#4f46e5);border:none;">'+
+      '<p style="color:#fff;font-weight:700;margin:0 0 8px;">Learning Journey</p>'+
+      '<p class="tamil" style="color:#c4b5fd;font-size:14px;margin:0;">"செய்யுள் கற்றால் உலகம் கற்றாம்"</p>'+
+    '</div>'+
+  '</div></div>';
+}
+
+function render(){
+  var app = document.getElementById('app');
+  var s = state.screen;
+  var body = s==='splash'?screenSplash():
+             s==='home'?screenHome():
+             s==='analyze'?screenAnalyze():
+             s==='result'?screenResult():
+             s==='learn'?screenLearn():
+             s==='practice'?screenPractice():
+             s==='explanation'?screenExplanation():
+             screenProfile();
+  app.innerHTML = body + (s==='splash'?'':bottomNav(s));
+}
+
+window.nav = nav;
+window.doAnalyze = doAnalyze;
+window.checkAnswer = checkAnswer;
+window.saveGeminiKey = saveGeminiKey;
+window.state = state;
+render();
+})();
+</script>
+</body>
+</html>
